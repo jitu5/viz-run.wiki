@@ -2,17 +2,7 @@
 
 ---
 
-## 1. The short version
-
-Kedro-Viz draws a picture of a Kedro pipeline. To draw it, the backend has to work out the graph (which nodes, which datasets, how they connect) and hand it to the React app as JSON.
-
-Today the backend works this out the hard way. It loads the user's whole Kedro project, builds the live catalog and pipeline objects, and walks those objects to reconstruct the graph. That is about 1,200 to 1,500 lines of our own code.
-
-Since Kedro 1.4, Kedro can hand us that structure directly through a new inspection snapshot. So we replace the heavy hand-built graph code with a thin adapter that turns the snapshot into the same JSON the frontend already expects. The frontend keeps working because the response shape stays the same.
-
----
-
-## 2. The problem we are solving
+## 1. The problem we are solving
 
 The old graph backend was written before Kedro had any way to describe a project. So it had to:
 
@@ -24,7 +14,7 @@ That is a lot of bespoke code that now duplicates what Kedro gives us for free. 
 
 ---
 
-## 3. What Kedro gives us now: the snapshot
+## 2. What Kedro gives us now: the snapshot
 
 `kedro.inspection.get_project_snapshot(project_path, env)` returns a plain, read-only description of the project. No session, and it does not execute node functions. The shape:
 
@@ -54,7 +44,7 @@ So the snapshot is enough to build the whole graph. It is not enough for the ric
 
 ---
 
-## 4. The new design, top level first
+## 3. The new design, top level first
 
 Start with the shape, then go into the detail.
 
@@ -128,7 +118,7 @@ How to read the detailed diagram, top to bottom:
 
 ---
 
-## 5. Old way vs new way
+## 4. Old way vs new way
 
 Old way, everything came from the live objects:
 
@@ -148,7 +138,7 @@ New way, the graph comes from the snapshot, and the live objects are only a side
 
 ---
 
-## 6. What the adapter actually does
+## 5. What the adapter actually does
 
 The snapshot is raw Kedro data. The frontend wants a specific JSON. The adapter is the translator between the two. Concretely it:
 
@@ -163,7 +153,7 @@ So the snapshot is the input, and the adapter is the work that makes it usable b
 
 ---
 
-## 7. The metadata bridge
+## 6. The metadata bridge
 
 The graph is 100% from the snapshot. But the detail panel (`/api/nodes/{id}`) needs
 the fields from: source code, preview, stats, resolved type. The snapshot doesn't have them.
@@ -189,7 +179,7 @@ intentionally degraded (no code/preview/stats).
 
 ---
 
-## 8. The key decisions
+## 7. The key decisions
 
 | Decision | Why |
 |---|---|
@@ -203,7 +193,7 @@ intentionally degraded (no code/preview/stats).
 
 ---
 
-## 9. The main blocker and what we ask of Kedro
+## 8. The main blocker and what we ask of Kedro
 
 The detail panel needs four things the snapshot does not carry: node source code, dataset preview, dataset stats, and the resolved dataset class. Today all four are served through the live project load. But only one of them actually needs that load.
 
@@ -211,7 +201,7 @@ The detail panel needs four things the snapshot does not carry: node source code
 
 ---
 
-## 10. Where this stands and how it ships
+## 9. Where this stands and how it ships
 
 This is proven end to end on a working branch, but it lands through small PRs into an integration branch, not straight into main. Three states to keep separate:
 
@@ -227,7 +217,7 @@ We also keep a parity harness: we captured the old backend's full JSON output, a
 
 ---
 
-## 11. What we want from this review
+## 10. What we want from this review
 
 1. Agreement on the node ID change, and how to handle anything that stored old IDs (deep links in the URL, saved views, static exports).
 2. Agreement that keeping a slim live load behind the bridge for now is acceptable, rather than a full rewrite to read everything from raw objects.
@@ -236,7 +226,7 @@ We also keep a parity harness: we captured the old backend's full JSON output, a
 
 ---
 
-## 12. What is not solved yet (so we are honest)
+## 11. What is not solved yet (so we are honest)
 
 - Node source code in the snapshot (needs the Kedro change).
 - Dataset preview (stays live).
