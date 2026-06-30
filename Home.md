@@ -193,15 +193,13 @@ intentionally degraded (no code/preview/stats).
 
 | Decision | Why |
 |---|---|
-| The adapter is the only graph engine. No fallback to the old engine. | One code path, far less code, no drift between two engines. This makes it a breaking release that requires kedro 1.4 or newer. |
 | New node ID scheme: a hash of name, inputs, and outputs. | The old ID hashed the node's string form, which contains the function name. The snapshot does not carry the function name for nodes whose name differs from the function, so old IDs cannot be rebuilt from the snapshot. We hash only fields the snapshot has. (Tags were never part of the ID, so re-tagging never changed it.) |
 | Parameter values come from the ConfigLoader, not a full session. | The snapshot has only names. We read values from the light config loader and apply `--params` on top. No session, no hooks, no stale data. |
 | Lite mode serves graph from the snapshot only, with a thinner detail panel. | Without the project's dependencies we cannot build datasets or read code. The structure still renders. |
 | The run-status hook uses the same ID rules as the graph. | The UI lines up a run onto graph nodes by ID. Same rules means they match. |
 | Keep a slim live load behind a bridge for now, instead of deleting that path entirely. | The detail panel still needs live objects for code and preview. This is low risk and goes away once Kedro can give us code. |
-| The API response shape does not change. | The React graph is a contract. We do not rewrite the frontend. |
 
-The two that usually draw the most discussion are the new node IDs and keeping the slim live load. Lead with those.
+
 
 ---
 
@@ -210,11 +208,6 @@ The two that usually draw the most discussion are the new node IDs and keeping t
 The detail panel needs four things the snapshot does not carry: node source code, dataset preview, dataset stats, and the resolved dataset class. Today all four are served through the live project load. But only one of them actually needs that load.
 
 - Source code. This is the real blocker. To read a function's code, Python has to have imported that function, so this is the one that needs the live project. The clean fix is a Kedro change to put the function source in the snapshot. We will raise that issue.
-- Dataset stats. Already read from a file (written by a hook during a run), not from the live objects. No live load needed.
-- Dataset preview. Always a live action, because you have to open the dataset and read its rows. But it is a single on demand read of one dataset, built from the catalog config when the user asks for it. It does not need the whole project loaded up front.
-- Resolved dataset class. Can be worked out from the catalog config, which we already read. It does not need the whole project either.
-
-So "drop the live load" means stop loading the entire project up front just to feed the detail panel. Once source code is in the snapshot, the three remaining needs are cheap and targeted: stats from a file, preview as a one dataset on demand read, and class from config. The bridge then shrinks to almost nothing and the old data access code can be deleted. The exact wiring for preview and class is the longer term design detail to confirm.
 
 ---
 
@@ -240,7 +233,6 @@ We also keep a parity harness: we captured the old backend's full JSON output, a
 2. Agreement that keeping a slim live load behind the bridge for now is acceptable, rather than a full rewrite to read everything from raw objects.
 3. Support for the Kedro asks: function source in the snapshot, and a way to read a snapshot without importing the project (for a true no-dependency lite mode).
 4. Whether a thinner detail panel in lite mode is acceptable.
-5. Two open questions: should the provider become a public extension point for third parties, and where should resolved parameters be cached.
 
 ---
 
@@ -253,27 +245,3 @@ We also keep a parity harness: we captured the old backend's full JSON output, a
 - The in-memory notebook and VS Code view. That path was switched off during the rebuild and needs bringing back.
 - Frontend handling of changed IDs and the thinner lite metadata.
 
----
-
-## Backup: likely questions (for prep, not part of the walkthrough)
-
-**Do the graphs match the old one?**
-Structurally yes, checked by the parity harness. The one intended difference is the node IDs, which we changed on purpose.
-
-**Why change the IDs at all?**
-The old ID was a hash of the node's string form, which includes the function name. The snapshot does not expose the function name for nodes whose name differs from the function, so the old IDs cannot be rebuilt from the snapshot. The new ID uses only fields the snapshot has: name, inputs, outputs. It is not about tags. Tags were never in the ID.
-
-**If IDs changed, what breaks for users?**
-Run status still lines up, because the hook uses the same ID rules. Things that stored old IDs need attention: URL deep links, saved views, and static export files. We call these out as follow-ups.
-
-**Why do we still load the whole project in full mode?**
-Only for the detail panel: code, preview, stats. The snapshot cannot provide those. It is a side lookup now, not the graph engine. Lite mode skips it.
-
-**Is this slower?**
-Full mode still pays the live load cost, because of the detail panel. Lite mode is much lighter. The long-term goal is to drop the live load once Kedro gives us code.
-
-**When can the old data access code be deleted?**
-After Kedro exposes the function source, and after the deletion phase passes parity. Until then the slim bridge stays.
-
-**Are we approving the whole thing today?**
-No. We are validating the design. The Foundation PR is additive and changes no runtime behavior. The rest lands in sequence, each step proving parity.
