@@ -1,7 +1,5 @@
 # Backend v2: building the Kedro-Viz graph from Kedro's inspection snapshot
 
-Issue #2265. This is the walkthrough for the design review. The goal of this session is to validate the approach and the key decisions, not to approve a finished merge. The work is proven on a branch and is landing through small sequential PRs.
-
 ---
 
 ## 1. The short version
@@ -11,8 +9,6 @@ Kedro-Viz draws a picture of a Kedro pipeline. To draw it, the backend has to wo
 Today the backend works this out the hard way. It loads the user's whole Kedro project, builds the live catalog and pipeline objects, and walks those objects to reconstruct the graph. That is about 1,200 to 1,500 lines of our own code.
 
 Since Kedro 1.4, Kedro can hand us that structure directly through a new inspection snapshot. So we replace the heavy hand-built graph code with a thin adapter that turns the snapshot into the same JSON the frontend already expects. The frontend keeps working because the response shape stays the same.
-
-The one catch is that the snapshot describes structure, not rich detail. So for the detail panel (code, preview, stats) we still read the live project for now, but only as a side lookup, not as the graph engine.
 
 ---
 
@@ -112,7 +108,14 @@ flowchart TD
     Hooks["Run-status hooks"] --> RunStatus["/api/run-status"]
     Hooks --> NodeIDs["shared node_ids.py"]
     Builder --> NodeIDs
+
+    classDef snapshot fill:#dbeafe,stroke:#3b82f6,color:#1e3a8a;
+    classDef adapter fill:#dcfce7,stroke:#16a34a,color:#14532d;
+    class SnapshotSource,Snapshot,Config snapshot;
+    class Builder,Graph,Provider,Bridge,NodeIDs adapter;
 ```
+
+The blue blocks are the snapshot and config loading side (the data coming from Kedro). The green blocks are the adapter that turns that data into the graph JSON and serves it.
 
 How to read the detailed diagram, top to bottom:
 
@@ -160,21 +163,29 @@ So the snapshot is the input, and the adapter is the work that makes it usable b
 
 ---
 
-## 7. The bridge, the part worth slowing down on
+## 7. The metadata bridge
 
-A simple picture. Think of the graph as a map of stations (the nodes). Clicking a station opens a photo and description (the detail panel: code, preview, stats).
+The graph is 100% from the snapshot. But the detail panel (`/api/nodes/{id}`) needs
+the fields from: source code, preview, stats, resolved type. The snapshot doesn't have them.
 
-- The snapshot gives us the map. It has no photos.
-- The photos live in the live project objects. To get them we open the project.
-- The map labels each station with a new ID (our new scheme). The live objects were filed under the old ID scheme. So a click on a new ID cannot directly find its live object.
-- The bridge is the index card that says "new ID X belongs to live object Y". We build it once at startup.
+The bridge is a dictionary: `{ new_node_id → the live GraphNode object }`. It's built by taking
+every live `GraphNode` (from the side-channel load), computing its new-scheme ID, and indexing it.
+Then:
 
-Two honest points about full mode:
+```
+GET /api/nodes/{id}:
+   1. parameter node?  → return values straight from the config-loader params (works in both modes)
+   2. full mode: bridge has the id?  → return rich metadata from the live GraphNode
+                                        (code via inspect.getsource, preview via dataset.preview(),
+                                         stats, resolved type)
+   3. lite mode: snapshot lookup has the id?  → return a thin snapshot-only payload (type, filepath, I/O)
+   4. otherwise → 404
+```
 
-1. We still load the whole live project, the same as before. The bridge does not make the load smaller. What changed is the job of that load. It no longer builds the graph. It only feeds the detail panel.
-2. The real saving is in lite mode (no live load, thinner detail) and in the future, once the snapshot can give us code, when we can drop the live load in full mode too.
-
-So the bridge exists because the graph IDs changed. Without it, a click could not find its live object.
+So the live project's role has been reduced: it used to be the graph engine; now it's a
+read-only cache of "things the snapshot can't express yet,"It uses only for the detail panel and
+for two enrichment fields on the graph. In lite mode we don't load it at all, the detail panel is
+intentionally degraded (no code/preview/stats).
 
 ---
 
