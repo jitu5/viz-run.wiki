@@ -226,12 +226,10 @@ We also keep a parity harness: we captured the old backend's full JSON output, a
 
 ---
 
-## 11. What is not solved yet (so we are honest)
+## 11. What is not solved yet
 
 - Node source code in the snapshot (needs the Kedro change).
 - Dataset preview (stays live).
-- A detail panel served with no up front whole project load, only small targeted reads when needed. Preview will always have to touch the actual data for that one dataset.
-- A truly import-free snapshot for lite mode. Today the snapshot still imports the project's pipeline code, so lite mode mocks the missing imports.
 - The in-memory notebook and VS Code view. That path was switched off during the rebuild and needs bringing back.
 - Frontend handling of changed IDs and the thinner lite metadata.
 
