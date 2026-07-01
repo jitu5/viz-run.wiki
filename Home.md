@@ -18,7 +18,7 @@ That is a lot of bespoke code that now duplicates what Kedro gives us for free. 
 
 ## 2. What Kedro gives us now: the snapshot
 
-`kedro.inspection.get_project_snapshot(project_path, env)` returns a plain, read-only description of the project. No session, and it does not execute node functions. The shape:
+`kedro.inspection.get_project_snapshot(project_path, env)` returns a plain, read-only description of the project. No session, and it does not run node functions, though it does import the project's pipeline modules to read their structure. The shape:
 
 ```
 ProjectSnapshot
@@ -42,7 +42,7 @@ What it gives us, and what it does not:
 | Dataset stats (row counts) | No |
 | Resolved dataset class (for the icon) | No, only the raw type string |
 
-So the snapshot is enough to build the whole graph. It is not enough for the rich detail panel. That single fact shapes the rest of the design.
+So the snapshot gives the graph structure. Two things still come from Kedro's config loader, the layers and the parameter values on nodes, and the snapshot is not enough for the rich detail panel. That split shapes the rest of the design.
 
 ---
 
@@ -67,6 +67,33 @@ flowchart TD
     Snap --> Adapter
     Adapter --> React
     Proj -. "detail panel extras only: code, preview" .-> Adapter
+```
+
+One level down, the same flow showing the adapter's two jobs (build the graph, serve node detail) and the two modes:
+
+```mermaid
+flowchart TD
+    Snap["Kedro inspection snapshot<br/>(structure + parameter names)"]
+    Config["Kedro config read<br/>(parameter values, catalog)"]
+    Live["Live project<br/>(full mode only)"]
+
+    subgraph Adapter["Kedro-Viz adapter"]
+        Graph["Graph builder:<br/>IDs, edges, modular tree, layers"]
+        Bridge["Metadata bridge:<br/>code, preview, stats"]
+    end
+
+    Snap --> Graph
+    Config --> Graph
+    Live --> Bridge
+    Snap -. "lite mode: thin detail, no live project" .-> Bridge
+
+    Graph --> GraphAPI["/api/main : the graph"]
+    Bridge --> DetailAPI["/api/nodes/{id} : node detail"]
+    Runs["Run-status hook<br/>(same node IDs)"] --> StatusAPI["/api/run-status"]
+
+    GraphAPI --> React["Kedro-Viz React app"]
+    DetailAPI --> React
+    StatusAPI --> React
 ```
 
 ---
@@ -99,7 +126,7 @@ The snapshot is raw Kedro data. The frontend wants a specific JSON. The adapter 
 - Builds the edges. The snapshot lists each node's inputs and outputs by name, so the adapter connects "dataset is the output of task A and the input of task B" into A to dataset to B.
 - Builds the modular pipeline tree (the collapse and expand groups, from namespaces).
 - Works out layers from the catalog config.
-- Puts parameter values onto task nodes. The snapshot had only names, so the adapter reads the values from the ConfigLoader and applies any `--params` overrides.
+- Puts parameter values onto task nodes. The snapshot had only names, so the adapter reads the resolved values from the config loader.
 - Packages all of this into `GraphAPIResponse`.
 
 So the snapshot is the input, and the adapter is the work that makes it usable by the frontend.
@@ -131,27 +158,14 @@ So the live project's role has been reduced. It used to be the graph engine. Now
 | Decision | Why |
 |---|---|
 | New node ID scheme: a hash of name, inputs, and outputs. | The old ID hashed the node's string form, which contains the function name. The snapshot does not carry the function name for nodes whose name differs from the function, so old IDs cannot be rebuilt from the snapshot. We hash only fields the snapshot has. (Tags were never part of the ID, so re-tagging never changed it.) |
-| Parameter values come from the ConfigLoader, not a full session. | The snapshot has only names. We read values from the light config loader and apply `--params` on top. No session, no hooks, no stale data. |
+| Parameter values come from the ConfigLoader, not a full session. | The snapshot has only names. We read values from the config loader, which resolves env layering, templating, and `--params`. No session, no hooks, no stale data. |
 | Lite mode serves graph from the snapshot only, with a thinner detail panel. | Without the project's dependencies we cannot build datasets or read code. The structure still renders. |
 | The run-status hook uses the same ID rules as the graph. | The UI lines up a run onto graph nodes by ID. Same rules means they match. |
-| Keep a slim live load behind a bridge for now, instead of deleting that path entirely. | The detail panel still needs live objects for code and preview. This is low risk, and the live load could go away if Kedro inspection exposes the code. |
+| Keep a slim live load behind a bridge for now, instead of deleting that path entirely. | The detail panel still needs live objects for code and preview. This is low risk, and the live load could shrink if Kedro inspection exposes the code. |
 
 ---
 
-## 8. What more from Kedro would simplify this
-
-The detail panel reads four things that are not in the snapshot: node source code, dataset preview, dataset stats, and the resolved dataset class. Today all four come through the live project load, but they do not all need it for the same reason.
-
-- Source code. This is the one field that still needs the live project, because Python has to have imported the function to read its code. If Kedro inspection exposed the source, we would not need the live load for this. This is the main value add we would ask Kedro for.
-- Dataset stats. Already read from a file, so no snapshot change is needed.
-- Dataset preview. Always a live read of the actual dataset (it comes from Kedro datasets), so it is not something the snapshot can or should carry.
-- Resolved dataset class. Can be worked out from the catalog config.
-
-So this is not a blocker. The adapter works today. Getting the source code from Kedro inspection would just let us drop the live load in full mode.
-
----
-
-## 9. Where this stands and how it ships
+## 8. Where this stands and how it ships
 
 This is proven end to end on a working branch, but it lands through small PRs into an integration branch, not straight into main. Three states to keep separate:
 
@@ -167,17 +181,19 @@ We also keep a parity harness: we captured the old backend's full JSON output, a
 
 ---
 
-## 10. What is not solved yet
+## 9. What is not solved yet
 
-- Node source code in the snapshot (needs a Kedro inspection API change).
 - The in-memory notebook and VS Code view. That path was switched off during the rebuild and needs bringing back.
 - Frontend handling of changed IDs and the thinner lite metadata.
 
 ---
 
-## 11. Open points, input welcome
+## 10. Open points, input welcome
 
 Not decisions for today, just places where ideas are welcome:
 
-- We rebuild a Kedro config loader on the Viz side to read parameter values (the snapshot carries names only). If there is a cleaner way, we are open to it.
-- Whether Kedro inspection should return things like parameter values or source code, rather than the Viz adapter working them out. Our current lean is that this is the adapter's responsibility, but we would take a better idea.
+- The snapshot carries parameter names only. Viz currently rebuilds Kedro's config loader to read parameter values for the selected env and `--params`. Is that the right supported session-free route, or is there a cleaner helper Kedro should expose?
+
+- The snapshot does not accept `runtime_params`, so catalog metadata that uses `${runtime_params:...}` can resolve differently from a real `--params` run. Should inspection support runtime params for snapshot metadata, or should Viz continue handling that outside the snapshot?
+
+- The snapshot does not carry node source code. Viz currently gets source code through the live metadata bridge. Should inspection expose optional source metadata, such as source text, file path, or line range, or should this remain Viz-side?
