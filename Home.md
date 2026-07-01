@@ -8,7 +8,7 @@ The old graph backend was written before Kedro had any way to describe a project
 2. Walk every node and dataset by hand to build nodes, edges, the modular pipeline tree, layers, and tags.
 3. Keep all of that in memory and serve it over the API.
 
-That is a lot of bespoke code that now duplicates what Kedro gives us for free. It is heavy to load, and it ties Viz to Kedro internals.
+That is a lot of the code that now duplicates what Kedro gives us for free. It is heavy to load, and it ties Viz to Kedro internals.
 
 ---
 
