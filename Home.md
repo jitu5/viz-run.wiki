@@ -1,9 +1,5 @@
 # Backend v2: building the Kedro-Viz graph from Kedro's inspection snapshot
 
-This walks through the new Kedro-Viz backend and where it stands. It is a heads up on the architecture and the direction, not a decision to make today. We are already building it, and it lands through small reviewed PRs.
-
----
-
 ## 1. The problem we are solving
 
 The old graph backend was written before Kedro had any way to describe a project. So it had to:
