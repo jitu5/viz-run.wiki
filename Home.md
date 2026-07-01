@@ -171,8 +171,6 @@ This is proven end to end on a working branch, but it lands through small PRs in
 | Full working branch | the complete adapter, proven | the adapter is the graph engine |
 | Later deletion phase | removes the old graph code | only after parity checks pass |
 
-So if someone asks "is this merged", the answer is no. This session is to let you know the design and where it stands. The Foundation PR is the first additive slice, and each later PR moves one capability across and proves parity before anything is deleted.
-
 We also keep a parity harness: we captured the old backend's full JSON output, and we diff the adapter against it. The only intended difference is the node IDs.
 
 ---
