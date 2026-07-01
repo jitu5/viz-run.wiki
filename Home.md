@@ -1,5 +1,7 @@
 # Backend v2: building the Kedro-Viz graph from Kedro's inspection snapshot
 
+This walks through the new Kedro-Viz backend and where it stands. It is a heads up on the architecture and the direction, not a decision to make today. We are already building it, and it lands through small reviewed PRs.
+
 ---
 
 ## 1. The problem we are solving
@@ -44,11 +46,9 @@ So the snapshot is enough to build the whole graph. It is not enough for the ric
 
 ---
 
-## 3. The new design, top level first
+## 3. The new design
 
-Start with the shape, then go into the detail.
-
-The top level. Kedro describes the project as a snapshot, the Viz backend adapts that snapshot into the graph JSON, and the React app draws it. The dotted line is the one caveat, that for the rich detail panel we still read the live project for now.
+Kedro describes the project as a snapshot, the Viz backend adapts that snapshot into the graph JSON, and the React app draws it. The dotted line is the one caveat, that for the rich detail panel we still read the live project for now.
 
 ```mermaid
 flowchart TD
@@ -68,53 +68,6 @@ flowchart TD
     Adapter --> React
     Proj -. "detail panel extras only: code, preview" .-> Adapter
 ```
-
-Now the detail, the same flow with the real files.
-
-```mermaid
-flowchart TD
-    CLI["kedro viz run"] --> Server["server.py"]
-
-    Server --> SnapshotSource["snapshot_source.py"]
-    SnapshotSource --> Snapshot["kedro.inspection.get_project_snapshot()"]
-    SnapshotSource --> Config["Kedro ConfigLoader"]
-
-    Snapshot --> Builder["GraphBuilder"]
-    Config --> Builder
-    Builder --> Graph["GraphAPIResponse (the graph JSON)"]
-
-    Graph --> Provider["InspectionAdapterProvider"]
-    Provider --> Routes["FastAPI routes"]
-    Routes --> Main["/api/main, /api/pipelines/{id}"]
-
-    Server --> LiveMeta["Full mode: slim live metadata load"]
-    LiveMeta --> Bridge["metadata bridge: new_id to live node"]
-    Bridge --> Provider
-    Provider --> NodeDetail["/api/nodes/{id}"]
-
-    Lite["Lite mode"] --> Stubs["LiteParser import stubs"]
-    Stubs --> SnapshotSource
-
-    Hooks["Run-status hooks"] --> RunStatus["/api/run-status"]
-    Hooks --> NodeIDs["shared node_ids.py"]
-    Builder --> NodeIDs
-
-    classDef snapshot fill:#dbeafe,stroke:#3b82f6,color:#1e3a8a;
-    classDef adapter fill:#dcfce7,stroke:#16a34a,color:#14532d;
-    class SnapshotSource,Snapshot,Config snapshot;
-    class Builder,Graph,Provider,Bridge,NodeIDs adapter;
-```
-
-The blue blocks are the snapshot and config loading side (the data coming from Kedro). The green blocks are the adapter that turns that data into the graph JSON and serves it.
-
-How to read the detailed diagram, top to bottom:
-
-- `server.py` starts everything when `kedro viz run` is called.
-- `snapshot_source.py` reads the snapshot and, through the Kedro ConfigLoader, the catalog config and parameter values.
-- `GraphBuilder` turns the snapshot into `GraphAPIResponse`, the exact JSON shape the React app already reads.
-- `InspectionAdapterProvider` is the one object the API routes call. It hands back the graph for `/api/main`, node detail for `/api/nodes/{id}`, and run status for `/api/run-status`.
-- In full mode we also load the live project once and keep a small bridge so the detail panel can show code and preview. In lite mode we skip that and mock missing imports.
-- The run-status hooks use the same `node_ids` rules as the graph, so a run lines up with the right nodes.
 
 ---
 
@@ -155,12 +108,9 @@ So the snapshot is the input, and the adapter is the work that makes it usable b
 
 ## 6. The metadata bridge
 
-The graph is 100% from the snapshot. But the detail panel (`/api/nodes/{id}`) needs
-the fields from: source code, preview, stats, resolved type. The snapshot doesn't have them.
+The graph is 100% from the snapshot. But the detail panel (`/api/nodes/{id}`) needs a few things the snapshot does not have: source code, preview, stats, and the resolved dataset class.
 
-The bridge is a dictionary: `{ new_node_id → the live GraphNode object }`. It's built by taking
-every live `GraphNode` (from the side-channel load), computing its new-scheme ID, and indexing it.
-Then:
+The bridge is a dictionary: `{ new_node_id → the live GraphNode object }`. It is built by taking every live `GraphNode` from the live project we load in full mode, computing its new-scheme ID, and indexing it. Then:
 
 ```
 GET /api/nodes/{id}:
@@ -172,10 +122,7 @@ GET /api/nodes/{id}:
    4. otherwise → 404
 ```
 
-So the live project's role has been reduced: it used to be the graph engine; now it's a
-read-only cache of "things the snapshot can't express yet,"It uses only for the detail panel and
-for two enrichment fields on the graph. In lite mode we don't load it at all, the detail panel is
-intentionally degraded (no code/preview/stats).
+So the live project's role has been reduced. It used to be the graph engine. Now it is a read-only cache of things the snapshot cannot express yet. It is used only by the detail panel and for two enrichment fields on the graph. In lite mode we do not load it at all, and the detail panel is intentionally degraded (no code, preview, or stats).
 
 ---
 
@@ -187,17 +134,20 @@ intentionally degraded (no code/preview/stats).
 | Parameter values come from the ConfigLoader, not a full session. | The snapshot has only names. We read values from the light config loader and apply `--params` on top. No session, no hooks, no stale data. |
 | Lite mode serves graph from the snapshot only, with a thinner detail panel. | Without the project's dependencies we cannot build datasets or read code. The structure still renders. |
 | The run-status hook uses the same ID rules as the graph. | The UI lines up a run onto graph nodes by ID. Same rules means they match. |
-| Keep a slim live load behind a bridge for now, instead of deleting that path entirely. | The detail panel still needs live objects for code and preview. This is low risk and goes away once Kedro can give us code. |
-
-
+| Keep a slim live load behind a bridge for now, instead of deleting that path entirely. | The detail panel still needs live objects for code and preview. This is low risk, and the live load could go away if Kedro inspection exposes the code. |
 
 ---
 
-## 8. The main blocker and what we ask of Kedro
+## 8. What more from Kedro would simplify this
 
-The detail panel needs four things the snapshot does not carry: node source code, dataset preview, dataset stats, and the resolved dataset class. Today all four are served through the live project load. But only one of them actually needs that load.
+The detail panel reads four things that are not in the snapshot: node source code, dataset preview, dataset stats, and the resolved dataset class. Today all four come through the live project load, but they do not all need it for the same reason.
 
-- Source code. This is the real blocker. To read a function's code, Python has to have imported that function, so this is the one that needs the live project. The clean fix is a Kedro change to put the function source in the snapshot. We will raise that issue.
+- Source code. This is the one field that still needs the live project, because Python has to have imported the function to read its code. If Kedro inspection exposed the source, we would not need the live load for this. This is the main value add we would ask Kedro for.
+- Dataset stats. Already read from a file, so no snapshot change is needed.
+- Dataset preview. Always a live read of the actual dataset (it comes from Kedro datasets), so it is not something the snapshot can or should carry.
+- Resolved dataset class. Can be worked out from the catalog config.
+
+So this is not a blocker. The adapter works today. Getting the source code from Kedro inspection would just let us drop the live load in full mode.
 
 ---
 
@@ -211,25 +161,23 @@ This is proven end to end on a working branch, but it lands through small PRs in
 | Full working branch | the complete adapter, proven | the adapter is the graph engine |
 | Later deletion phase | removes the old graph code | only after parity checks pass |
 
-So if someone asks "is this merged", the answer is no. We are validating the design. The Foundation PR is the first additive slice, and each later PR moves one capability across and proves parity before anything is deleted.
+So if someone asks "is this merged", the answer is no. This session is to let you know the design and where it stands. The Foundation PR is the first additive slice, and each later PR moves one capability across and proves parity before anything is deleted.
 
 We also keep a parity harness: we captured the old backend's full JSON output, and we diff the adapter against it. The only intended difference is the node IDs.
 
 ---
 
-## 10. What we want from this review
+## 10. What is not solved yet
 
-1. Agreement on the node ID change, and how to handle anything that stored old IDs (deep links in the URL, saved views, static exports).
-2. Agreement that keeping a slim live load behind the bridge for now is acceptable, rather than a full rewrite to read everything from raw objects.
-3. Support for the Kedro asks: function source in the snapshot, and a way to read a snapshot without importing the project (for a true no-dependency lite mode).
-4. Whether a thinner detail panel in lite mode is acceptable.
-
----
-
-## 11. What is not solved yet
-
-- Node source code in the snapshot (needs the Kedro change).
-- Dataset preview (stays live).
+- Node source code in the snapshot (needs a Kedro inspection API change).
 - The in-memory notebook and VS Code view. That path was switched off during the rebuild and needs bringing back.
 - Frontend handling of changed IDs and the thinner lite metadata.
 
+---
+
+## 11. Open points, input welcome
+
+Not decisions for today, just places where ideas are welcome:
+
+- We rebuild a Kedro config loader on the Viz side to read parameter values (the snapshot carries names only). If there is a cleaner way, we are open to it.
+- Whether Kedro inspection should return things like parameter values or source code, rather than the Viz adapter working them out. Our current lean is that this is the adapter's responsibility, but we would take a better idea.
