@@ -188,6 +188,4 @@ Not decisions for today, just places where ideas are welcome:
 
 - The snapshot carries parameter names only. Viz currently rebuilds Kedro's config loader to read parameter values for the selected env and `--params`. Is that the right supported session-free route, or is there a cleaner helper Kedro should expose?
 
-- The snapshot does not accept `runtime_params`, so catalog metadata that uses `${runtime_params:...}` can resolve differently from a real `--params` run. Should inspection support runtime params for snapshot metadata, or should Viz continue handling that outside the snapshot?
-
 - The snapshot does not carry node source code. Viz currently gets source code through the live metadata bridge. Should inspection expose optional source metadata, such as source text, file path, or line range, or should this remain Viz-side?
