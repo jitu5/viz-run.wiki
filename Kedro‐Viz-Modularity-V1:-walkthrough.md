@@ -56,45 +56,43 @@ The graph now comes from the snapshot. Node details, export, the notebook and VS
 
 ```mermaid
 flowchart TB
-    subgraph Kedro
-        Snap["get_project_snapshot()"]
-        Live["Live project<br/>session, catalog, pipelines"]
+    subgraph Kedro["Kedro"]
+        Snapshot["ProjectSnapshot<br/>metadata, pipelines, nodes,<br/>datasets, parameters"]
+        RunEvents["run events file<br/>recorded by hooks"]
+        Session["KedroSession / Pipeline / DataCatalog"]
     end
 
-    subgraph NEW["Snapshot path (new)"]
-        Ctx["VizProjectContext"]
-        GS["GraphService + GraphBuilder"]
-        RS["RunStatusService"]
+    subgraph Inspection["Inspection path"]
+        Context["VizProjectContext"]
+        GraphSvc["GraphService + GraphBuilder"]
+        RunSvc["RunStatusService"]
+        NewAPI["/api/main<br/>/api/pipelines/&#123;id&#125;<br/>/api/run-status"]
     end
 
-    subgraph OLD["Live path (kept for now)"]
-        DL["DeferredDataLoader<br/>loads on first use"]
-        Repos["DataAccessManager<br/>+ repositories"]
-        Repos2["DataAccessManager<br/>(loaded directly)"]
+    subgraph Live["Live path"]
+        Deferred["DeferredDataLoader<br/>loads on first use, in this process"]
+        Manager["DataAccessManager<br/>+ Repositories"]
+        DeferredConsumers["/api/nodes/&#123;id&#125;<br/>--save-file / deploy from the UI"]
+        DirectConsumers["kedro viz build / deploy<br/>NotebookVisualizer, VSCode"]
     end
 
-    Cfg["Catalog + parameters config<br/>(layers, parameter values)"]
-    Extras[".viz/ stats + styles"]
-    Events[".viz/ run events file"]
+    UI["React UI / frontend consumers"]
 
-    Snap --> GS
-    Cfg --> GS
-    Extras --> GS
-    Events --> RS
-    Ctx --- GS
-    Ctx --- RS
+    Snapshot --> Context
+    Context --> GraphSvc
+    Context --> RunSvc
+    RunEvents --> RunSvc
+    GraphSvc --> NewAPI
+    RunSvc --> NewAPI
+    NewAPI --> UI
 
-    GS --> A1["/api/main<br/>/api/pipelines/:id"]
-    RS --> A2["/api/run-status"]
+    Session --> Deferred
+    DeferredConsumers --> Deferred
+    Deferred --> Manager
+    Manager --> DeferredConsumers
+    DeferredConsumers --> UI
 
-    Live --> DL --> Repos
-    Repos --> A3["/api/nodes/:id<br/>--save-file"]
-    Live --> Repos2
-    Repos2 --> A4["NotebookVisualizer · VS Code<br/>kedro viz build / deploy"]
-
-    A1 --> UI["React frontend (unchanged)"]
-    A2 --> UI
-    A3 --> UI
+    DirectConsumers -- "prepare repositories directly" --> Manager
 ```
 
 **How to read it:**
