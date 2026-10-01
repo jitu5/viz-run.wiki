@@ -77,7 +77,11 @@ flowchart TB
     end
 
     UI["React UI / frontend consumers"]
+    Cfg["Catalog + parameters config<br/>(layers, parameter values)"]
+    Extras[".viz/ stats + styles"]
 
+    Cfg --> GraphSvc
+    Extras --> GraphSvc
     Snapshot --> Context
     Context --> GraphSvc
     Context --> RunSvc
